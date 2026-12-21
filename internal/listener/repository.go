@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"kubeops.dev/pgoutbox/apis"
 )
 
 // RepositoryImpl service repository.
@@ -81,7 +83,8 @@ func (r RepositoryImpl) EnsurePublication(ctx context.Context, name string, tabl
 
 // createPublicationSQL builds the statement creating the publication for the
 // given tables. The names are quoted, so each one has to be the exact relation
-// name, which is also what the filter matches events against.
+// name ("schema.table" quotes its schema and table apart), which is also what
+// the filter matches events against.
 func createPublicationSQL(name string, tables []string) string {
 	query := "CREATE PUBLICATION " + pgx.Identifier{name}.Sanitize()
 	if len(tables) == 0 {
@@ -90,7 +93,7 @@ func createPublicationSQL(name string, tables []string) string {
 
 	quoted := make([]string, len(tables))
 	for i, table := range tables {
-		quoted[i] = pgx.Identifier{table}.Sanitize()
+		quoted[i] = pgx.Identifier(apis.TableIdentifier(table)).Sanitize()
 	}
 
 	return query + " FOR TABLE " + strings.Join(quoted, ", ")

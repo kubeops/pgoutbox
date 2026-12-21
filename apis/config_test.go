@@ -528,3 +528,36 @@ func TestConfig_Validate(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterStruct_Actions(t *testing.T) {
+	f := FilterStruct{Tables: map[string][]string{
+		"ac_user":     {"insert"},
+		"iam_role":    {"insert"},
+		"tc.iam_role": {"insert", "update", "delete"},
+	}}
+
+	tests := []struct {
+		name          string
+		schema, table string
+		want          []string
+		ok            bool
+	}{
+		{name: "a bare key keeps the table on the search path", schema: "public", table: "ac_user", want: []string{"insert"}, ok: true},
+		{name: "a qualified key keeps its schema's table", schema: "tc", table: "iam_role", want: []string{"insert", "update", "delete"}, ok: true},
+		{name: "the bare key keeps the table in another schema", schema: "public", table: "iam_role", want: []string{"insert"}, ok: true},
+		{name: "a table no key names", schema: "tc", table: "iam_team"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := f.Actions(tt.schema, tt.table)
+			assert.Equal(t, tt.ok, ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestTableIdentifier(t *testing.T) {
+	assert.Equal(t, []string{"ac_user"}, TableIdentifier("ac_user"))
+	assert.Equal(t, []string{"tc", "iam_role"}, TableIdentifier("tc.iam_role"))
+	assert.Equal(t, []string{".iam_role"}, TableIdentifier(".iam_role"))
+}

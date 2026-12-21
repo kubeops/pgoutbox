@@ -253,7 +253,7 @@ func quoteConnValue(value string) string {
 
 func configureReplicaIdentityToFull(ctx context.Context, pgConn *pgx.Conn, filterTables apis.FilterStruct) error {
 	for table := range filterTables.Tables {
-		_, err := pgConn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s REPLICA IDENTITY FULL;", table))
+		_, err := pgConn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s REPLICA IDENTITY FULL;", pgx.Identifier(apis.TableIdentifier(table)).Sanitize()))
 		if err != nil {
 			return fmt.Errorf("change replica identity to FULL for table %s: %w", table, err)
 		}

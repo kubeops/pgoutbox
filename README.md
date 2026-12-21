@@ -58,6 +58,10 @@ This filter means that we only process events occurring with the `users` table,
 and in particular `insert` and `update` data. The same tables make up the publication
 (see [DB setting](#db-setting)), so changes to any other table are not even sent.
 
+A key `schema.table` (for example `tc.iam_role`) names a table in that schema; a
+bare key names a table on the connection's search path. An event is matched by
+its `schema.table` key first, then by its bare table name.
+
 ### Topic mapping
 By default, output NATS topic name consist of prefix, DB schema, and DB table name,
 but if you want to send all update in one topic you should be configured the topic map:

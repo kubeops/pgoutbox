@@ -152,7 +152,7 @@ func (w *WAL) CreateEventsWithFilter(ctx context.Context, tableMap map[string][]
 			event.DataOld = dataOld
 			event.EventTime = *w.CommitTime
 
-			actions, validTable := tableMap[item.Table]
+			actions, validTable := apis.FilterStruct{Tables: tableMap}.Actions(item.Schema, item.Table)
 
 			validAction := inArray(actions, item.Kind.string())
 			if validTable && validAction {

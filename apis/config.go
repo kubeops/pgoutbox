@@ -81,7 +81,32 @@ type DatabaseCfg struct {
 
 // FilterStruct incoming WAL message filter.
 type FilterStruct struct {
+	// Tables are the tables to publish, with the actions kept for each. A key
+	// "schema.table" names a table in that schema; any other key names a table
+	// on the connection's search path, and keeps its changes in every schema.
 	Tables map[string][]string `json:"tables" yaml:"tables" mapstructure:"tables"`
+}
+
+// TableIdentifier is a filter key as the parts of a relation name, to quote:
+// ["schema", "table"] for "schema.table", else the key alone.
+func TableIdentifier(key string) []string {
+	if schema, table, ok := strings.Cut(key, "."); ok && schema != "" && table != "" {
+		return []string{schema, table}
+	}
+
+	return []string{key}
+}
+
+// Actions are the actions the filter keeps for a change to table in schema:
+// those of the key "schema.table", else of the key "table".
+func (f FilterStruct) Actions(schema, table string) ([]string, bool) {
+	if actions, ok := f.Tables[schema+"."+table]; ok {
+		return actions, true
+	}
+
+	actions, ok := f.Tables[table]
+
+	return actions, ok
 }
 
 var validate = validator.New()

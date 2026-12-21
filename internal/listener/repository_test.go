@@ -27,6 +27,12 @@ func TestCreatePublicationSQL(t *testing.T) {
 			tables: []string{"Users", `odd"name`},
 			want:   `CREATE PUBLICATION "pgoutbox" FOR TABLE "Users", "odd""name"`,
 		},
+		{
+			// A key "schema.table" names a table in that schema.
+			name:   "schema-qualified tables",
+			tables: []string{"ac_user", "tc.iam_role"},
+			want:   `CREATE PUBLICATION "pgoutbox" FOR TABLE "ac_user", "tc"."iam_role"`,
+		},
 	}
 
 	for _, tt := range tests {
