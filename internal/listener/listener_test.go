@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -585,7 +587,7 @@ func TestListener_StreamShutdown(t *testing.T) {
 		repl.On("StartReplication", mock.Anything, "myslot", mock.Anything, mock.Anything).Return(nil)
 		repl.On("SendStandbyStatusUpdate", mock.Anything, mock.Anything).Return(nil)
 
-		return NewWalListener(cfg, logger, new(repositoryMock), repl, new(publisherMock),
+		return NewWalListener(cfg, nil, logger, new(repositoryMock), repl, new(publisherMock),
 			new(parserMock), new(monitorMock))
 	}
 
@@ -629,7 +631,7 @@ func TestListener_checkConnection(t *testing.T) {
 		repl.On("IsAlive").Return(true)
 		repo.On("IsAlive").Return(true)
 
-		return NewWalListener(cfg, logger, repo, repl, new(publisherMock), new(parserMock), new(monitorMock))
+		return NewWalListener(cfg, nil, logger, repo, repl, new(publisherMock), new(parserMock), new(monitorMock))
 	}
 
 	t.Run("node was demoted by a failover", func(t *testing.T) {
@@ -935,6 +937,7 @@ func TestListener_Process(t *testing.T) {
 
 			l := NewWalListener(
 				tt.cfg,
+				slices.Sorted(maps.Keys(tt.cfg.Listener.Filter.Tables)),
 				logger,
 				repo,
 				repl,

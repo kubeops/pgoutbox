@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -17,11 +15,11 @@ import (
 
 	"kubeops.dev/pgoutbox/apis"
 	tx "kubeops.dev/pgoutbox/internal/listener/transaction"
+	"kubeops.dev/pgoutbox/internal/telemetry"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
-	"kubeops.dev/pgoutbox/internal/telemetry"
 )
 
 // Logical decoding plugin.
@@ -83,6 +81,9 @@ type Listener struct {
 	parser     parser
 	lsn        pglogrepl.LSN
 	isAlive    atomic.Bool
+	// tables are the filter's tables that exist. A filter table not created
+	// yet cannot be added to the publication.
+	tables []string
 }
 
 var (
@@ -95,6 +96,7 @@ var (
 // NewWalListener create and initialize new service instance.
 func NewWalListener(
 	cfg *apis.Config,
+	tables []string,
 	log *slog.Logger,
 	repo repository,
 	repl replication,
@@ -106,6 +108,7 @@ func NewWalListener(
 		log:        log,
 		monitor:    monitor,
 		cfg:        cfg,
+		tables:     tables,
 		publisher:  pub,
 		repository: repo,
 		replicator: repl,
@@ -219,18 +222,17 @@ func (l *Listener) Process(ctx context.Context) error {
 
 	logger.Info("service was started")
 
-	// Publish only the tables the filter keeps. pgoutput then drops the changes
-	// to every other table inside PostgreSQL rather than sending them here just
-	// to be discarded, which for a table holding large values can be most of
-	// the stream. Failing to set it up is fatal: carrying on with a stale
+	// Publish only the existing tables the filter keeps. pgoutput then drops the
+	// changes to every other table inside PostgreSQL rather than sending them
+	// here just to be discarded, which for a table holding large values can be
+	// most of the stream. Failing to set it up is fatal: carrying on with a stale
 	// publication would silently leave out a table just added to the filter.
-	tables := slices.Sorted(maps.Keys(l.cfg.Listener.Filter.Tables))
-	if err := l.repository.EnsurePublication(ctx, publicationName, tables); err != nil {
+	if err := l.repository.EnsurePublication(ctx, publicationName, l.tables); err != nil {
 		return fmt.Errorf("ensure publication: %w", err)
 	}
 
 	logger.Info("publication was synced with the filter",
-		slog.String("publication", publicationName), slog.Any("tables", tables))
+		slog.String("publication", publicationName), slog.Any("tables", l.tables))
 
 	slotIsExists, err := l.slotIsExists(ctx)
 	if err != nil {

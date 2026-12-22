@@ -17,21 +17,30 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"kubeops.dev/pgoutbox/apis"
 	"kubeops.dev/pgoutbox/internal/listener"
 	"kubeops.dev/pgoutbox/internal/listener/transaction"
 	"kubeops.dev/pgoutbox/internal/telemetry"
-
-	"github.com/urfave/cli/v2"
 	"kubeops.dev/pgoutbox/internal/telemetry/metrics"
 	"kubeops.dev/pgoutbox/internal/util"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/urfave/cli/v2"
 )
+
+const missingTablesPollInterval = time.Minute
+
+var errMissingTableCreated = errors.New("a missing filter table was created")
 
 // GetVersion returns latest git hash of commit.
 func GetVersion() string {
@@ -96,7 +105,27 @@ func main() {
 				return fmt.Errorf("pgx connection: %w", err)
 			}
 
-			if err = configureReplicaIdentityToFull(ctx, pgxConn, cfg.Listener.Filter); err != nil {
+			tables, missingTables, err := splitTablesByExistence(ctx, pgxConn, slices.Sorted(maps.Keys(cfg.Listener.Filter.Tables)))
+			if err != nil {
+				return fmt.Errorf("check filter tables: %w", err)
+			}
+
+			ctx, cancelCause := context.WithCancelCause(ctx)
+			defer cancelCause(nil)
+
+			if len(missingTables) > 0 {
+				logger.Warn("filter tables do not exist, skipping them until they are created",
+					slog.Any("missing", missingTables))
+
+				watchConn, err := pgx.ConnectConfig(ctx, pgxConn.Config())
+				if err != nil {
+					return fmt.Errorf("missing tables watch connection: %w", err)
+				}
+
+				go watchMissingTables(ctx, cancelCause, watchConn, missingTables, logger)
+			}
+
+			if err = configureReplicaIdentityToFull(ctx, pgxConn, tables); err != nil {
 				return fmt.Errorf("configure replica identity: %w", err)
 			}
 			pub, err := factoryPublisher(ctx, cfg.Publisher, logger)
@@ -117,6 +146,7 @@ func main() {
 
 			svc := listener.NewWalListener(
 				cfg,
+				tables,
 				logger,
 				listener.NewRepository(pgxConn),
 				newReplicationConn(pgConn),
@@ -129,6 +159,10 @@ func main() {
 
 			if err = svc.Process(ctx); err != nil {
 				return fmt.Errorf("service process: %w", err)
+			}
+
+			if cause := context.Cause(ctx); errors.Is(cause, errMissingTableCreated) {
+				return cause
 			}
 
 			return nil
