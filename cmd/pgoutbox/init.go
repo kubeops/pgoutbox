@@ -251,8 +251,8 @@ func quoteConnValue(value string) string {
 	return "'" + connValueEscaper.Replace(value) + "'"
 }
 
-func configureReplicaIdentityToFull(ctx context.Context, pgConn *pgx.Conn, filterTables apis.FilterStruct) error {
-	for table := range filterTables.Tables {
+func configureReplicaIdentityToFull(ctx context.Context, pgConn *pgx.Conn, tables []string) error {
+	for _, table := range tables {
 		_, err := pgConn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s REPLICA IDENTITY FULL;", table))
 		if err != nil {
 			return fmt.Errorf("change replica identity to FULL for table %s: %w", table, err)
@@ -260,6 +260,61 @@ func configureReplicaIdentityToFull(ctx context.Context, pgConn *pgx.Conn, filte
 	}
 
 	return nil
+}
+
+// splitTablesByExistence quotes each name the way createPublicationSQL does,
+// so a table counts as existing only if the publication can name it.
+func splitTablesByExistence(ctx context.Context, conn *pgx.Conn, tables []string) (existing, missing []string, err error) {
+	for _, table := range tables {
+		var exists bool
+		if err := conn.QueryRow(ctx, "SELECT to_regclass(quote_ident($1)) IS NOT NULL;", table).Scan(&exists); err != nil {
+			return nil, nil, fmt.Errorf("check table %s exists: %w", table, err)
+		}
+
+		if exists {
+			existing = append(existing, table)
+		} else {
+			missing = append(missing, table)
+		}
+	}
+
+	return existing, missing, nil
+}
+
+// watchMissingTables cancels ctx with errMissingTableCreated once any of the
+// missing tables is created, so that the restart adds it to the replica
+// identity and the publication. It uses its own connection because pgx.Conn
+// is not safe for concurrent use and the listener keeps using the main one.
+func watchMissingTables(ctx context.Context, cancel context.CancelCauseFunc, conn *pgx.Conn, missing []string, logger *slog.Logger) {
+	defer func() {
+		if err := conn.Close(context.Background()); err != nil {
+			logger.Error("close missing tables watch connection", "err", err)
+		}
+	}()
+
+	ticker := time.NewTicker(missingTablesPollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, stillMissing, err := splitTablesByExistence(ctx, conn, missing)
+			if err != nil {
+				logger.Error("check missing filter tables", "err", err)
+				continue
+			}
+
+			if len(stillMissing) < len(missing) {
+				logger.Info("missing filter tables were created, restarting to publish them",
+					slog.Any("still_missing", stillMissing))
+				cancel(errMissingTableCreated)
+
+				return
+			}
+		}
+	}
 }
 
 type eventPublisher interface {
